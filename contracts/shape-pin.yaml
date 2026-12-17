@@ -1,0 +1,64 @@
+schema_version: 1
+kind: pinned_contract_manifest
+
+# ===========================================================================
+# shape-pin.yaml — the openRepoShape revision this project was cut from.
+#
+# A COPY PIN, NOT A SUBMODULE PIN, and the difference is deliberate.
+# openRepoShape is not mounted here: the scaffold COPIED a small set of files
+# out of it — the naming policy, the shared library, the three validators, the
+# bootstrap, the Makefile and the pull-request workflow — so that a project in
+# an organisation that never obtains the upstream is still self-contained and
+# still runs its own gate. There is therefore no gitlink to compare, and the
+# identity of what was copied is carried by the per-file `sha256` rows below.
+# That is exactly the half of the family's pin grammar that exists for
+# artifacts a consumer HOLDS rather than MOUNTS; `commit` and
+# `digests.tree_sha256` record the upstream revision those bytes came from, so
+# a later reader can say which openRepoShape this project is a copy of.
+#
+# EDITING A COPIED FILE IS DRIFT AND IS REPORTED AS SUCH.
+# `scripts/validate-pins.py` recomputes every `sha256` below on every pull
+# request. The exit from a drift finding is to carry the change UPSTREAM to
+# openRepoShape and re-scaffold or re-pin — not to update the digest in place,
+# which would record the fork as the standard.
+# ===========================================================================
+
+pin_role: shape
+source_repository: opensoft/openRepoShape
+materialization: copied
+
+commit: "472b3914883bd11bbff3a3ff3efa3125e36191e8"
+revision_kind: commit
+
+digest_algorithm: sha256
+digest_definition: sorted-ls-tree-r-v1
+digests:
+  tree_sha256: "4e0508d2c03e7c3d7198308f6c4db809799c7ba4489e709627560e9a84dcfd90"
+
+verify_pin: scripts/validate-pins.py
+
+# The copies that live in THIS repository, each with the sha256 of its bytes
+# as written by the scaffold. Written by `scaffold-project.py`; do not hand-edit.
+files:
+  - path: scripts/validate-pins.py
+    sha256: "796aca64b8e88b4c8b6e66820a8d6dd988fe216a513a82490ec0b1a5ddd512b7"
+  - path: scripts/validate-manifest.py
+    sha256: "cd0176730cbb6dca5061d7ed6c7406cd071bf19a3a33142b4e5a947cb220d114"
+  - path: scripts/bootstrap.py
+    sha256: "cbba703fb0a0356a803bd2ba8e2b22f4d28cfb2349a87b636ef5d021a22e4465"
+  - path: Makefile
+    sha256: "6d65dd06e12564a7c018a72a5a2e3c80b999d7026ce5643e77ca8dd6e9254dfa"
+  - path: shape/.gitignore
+    sha256: "00256b4fddd74373bd31f7726469936deee31f171515a2e0e1b2364a5c543223"
+  - path: .gitattributes
+    sha256: "e2b88cf25928c5a58bb2acaae1779d934c262273db708d0aa6dfb01591b15baa"
+  - path: .github/workflows/validate.yml
+    sha256: "dc1953aad6c67353a8898e23a87b4847ca49f609462a30c83ae8f0852cccb09f"
+  - path: AGENTS-shape.md
+    sha256: "4d20819bf9ea96bac0791a1ee4e4c89794ed35578fc7579e6a9acf5fbce57f05"
+  - path: scripts/repo_shape.py
+    sha256: "52ae3e09fa886220eac7e2aec597044139fe51b6c9b0d9b1f24be5e66859eb45"
+  - path: scripts/validate-repository-naming.py
+    sha256: "b53fc68868f1f0d77acdac0b744f604f2c7cfc72e5c48337626b52de9e20f79f"
+  - path: contracts/repository-naming.yaml
+    sha256: "c83075fd587c6b3ea3138b627a84dfeb6db472cbe2055ee7de1141ad91e607af"

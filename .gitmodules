@@ -1,0 +1,6 @@
+[submodule "spec"]
+	path = spec
+	url = https://github.com/opensoft/openProfiler-spec.git
+[submodule "code"]
+	path = code
+	url = https://github.com/opensoft/openProfiler-code.git

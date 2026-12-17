@@ -10,6 +10,38 @@ database. It relies on profile directories created by
 setup, then makes one of those local credentials active in the provider's
 standard user home.
 
+## Get started
+
+Clone the [openRepoShape](https://github.com/opensoft/openRepoShape) Triad from this repository.
+
+```sh
+git clone --recurse-submodules https://github.com/opensoft/openProfiler.git
+cd openProfiler
+make bootstrap
+make validate
+```
+
+[project.yaml](project.yaml) identifies the repositories. The assembly records the exact pair of revisions in the [spec](contracts/spec-pin.yaml) and [code](contracts/code-pin.yaml) pins.
+
+- [openProfiler-spec](https://github.com/opensoft/openProfiler-spec) at `spec/` holds requirements, contracts, decisions and acceptance criteria.
+- [openProfiler-code](https://github.com/opensoft/openProfiler-code) at `code/` holds the desktop app, hosted account status service, credential broker, tests and application CI.
+- [openProfiler](https://github.com/opensoft/openProfiler) retains the full project history, issues, tags, Windows workflows and releases.
+
+On a clean existing checkout, update `main` with `git pull --ff-only`,
+then run `git submodule update --init --recursive` and `make bootstrap`.
+If you have local edits, untracked work or open feature branches, save them
+first. Keep the original checkout while you port changes into the appropriate
+repository. The extracted commits have new IDs. The original commits remain
+available here.
+
+## The lockstep invariant
+
+For each merged leg change, update its submodule commit, the `commit` and
+`digests.tree_sha256` in `contracts/<role>-pin.yaml`, and any workflow references
+to that leg in one assembly commit. Run `make validate` with both submodules
+checked out. See [contributing](CONTRIBUTING.md) and the
+[pin rules](AGENTS-shape.md). The Windows jobs build the pinned `code/` checkout.
+
 ## Current scope
 
 - Discover Codex profiles under `~/.chatgpt-profiles/profiles`.
@@ -66,7 +98,7 @@ store exists.
 
 ## Shared company account status
 
-Deploy the hosted service and configure a company sign-in and account bindings to share account status with other desktops and workloads. See [hosted account status setup](crates/open-profiler-account-status/README.md).
+Deploy the hosted service and configure a company sign-in and account bindings to share account status with other desktops and workloads. See [hosted account status setup](https://github.com/opensoft/openProfiler-code/blob/main/crates/open-profiler-account-status/README.md).
 
 ## Credential broker
 
@@ -110,7 +142,7 @@ genuinely short-lived.
 
 The full declaration — every subcommand, argv shape, stdin and stdout contract,
 exit code, the audit record, the staged OAuth flow, and the consumer binding
-template — is [`docs/broker-cli.md`](docs/broker-cli.md).
+template — is [`docs/broker-cli.md`](https://github.com/opensoft/openProfiler-spec/blob/main/docs/broker-cli.md).
 
 ## Discovery
 
@@ -180,7 +212,8 @@ Prerequisites:
 - Tauri 2 system dependencies for your platform
 
 ```bash
-pnpm install
+cd code
+pnpm install --frozen-lockfile
 pnpm test
 pnpm build
 cargo test -p opensoft-open-profiler-core
@@ -196,9 +229,11 @@ and contribution guide.
 
 ## Windows installer
 
-Version tags publish Windows installers through the
+The [Windows QA Signing workflow](.github/workflows/windows-qa-signing.yml) builds the pinned executable and signs eligible builds on assembly `main` in the `windows-qa-signing` environment.
+
+Version tags on this assembly publish Windows installers through the
 [`Windows Release`](.github/workflows/windows-release.yml) GitHub Actions
-workflow. The tag must match the version in `src-tauri/tauri.conf.json`; for
+workflow. The tag must match the version in `code/src-tauri/tauri.conf.json`; for
 example, version `0.1.4` is released with tag `v0.1.4`.
 
 The tagged GitHub prerelease contains:

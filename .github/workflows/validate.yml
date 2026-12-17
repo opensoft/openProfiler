@@ -1,0 +1,365 @@
+name: validate
+
+# The NEUTRAL gate: naming, manifest, lockstep pins. Nothing here needs a
+# review lane, a wallet register or any overlay — a project with no overlays is
+# fully conformant, and overlays attach to an existing shape rather than the
+# reverse.
+#
+# It runs on PULL REQUESTS. So does the aggregation's, which is how seven
+# consecutive pin-syncs that moved a gitlink alone went a day unnoticed:
+# `main` never reports this check, and the breakage surfaces on somebody
+# else's change. Read a green run here as "this pull request is in lockstep",
+# never as "main is".
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    # The `secrets` context is NOT allowed in a step-level `if:` expression —
+    # GitHub rejects the whole workflow file as unparseable the moment one
+    # appears there ("unrecognized named-value 'secrets'"), and the failure
+    # mode is not a red step but a push-event run with ZERO jobs: this was
+    # the defect on the first real projects (MedxSoft/MedxEHR #8,
+    # MedxSoft/MedxGlass #1). `secrets` IS allowed in `env:`, so the presence
+    # check is done here, once, and the guarded steps below read the
+    # resulting `env.*` booleans instead of `secrets.*` directly.
+    env:
+      SHAPE_LEGS_TOKEN_SET: ${{ secrets.SHAPE_LEGS_TOKEN != '' }}
+      SHAPE_LEGS_APP_SET: ${{ secrets.SHAPE_LEGS_APP_ID != '' && secrets.SHAPE_LEGS_APP_PRIVATE_KEY != '' }}
+    steps:
+      # The ROOT repository is always readable by the workflow's own default
+      # token, so this checkout never carries `token:` — no override, no
+      # dependency on either leg credential at all. That was the defect (first
+      # real use, MedxSoft/MedxEHR and MedxSoft/MedxGlass, runs 33821509948
+      # and 33821512605): `token: ${{ secrets.SHAPE_LEGS_TOKEN ||
+      # github.token }}` put a legs-scoped token onto the ROOT checkout, so a
+      # token correctly scoped to `contents:read` on the legs alone (or a
+      # mis-scoped/unapproved one) made `actions/checkout` itself fail with a
+      # 403 before any check ran. `persist-credentials: false` keeps that
+      # token out of the local git config entirely, so the submodule step
+      # below authenticates the legs on its own terms instead of inheriting
+      # anything from this step.
+      - uses: actions/checkout@v4
+        with:
+          submodules: false
+          persist-credentials: false
+
+      # Ruled by Brett Heap on 2026-09-04: move the legs credential to a
+      # GitHub App. An installation token is minted PER OWNER, so the legs it
+      # can name are only those this repository's own owner also owns — this
+      # step reads `.gitmodules` once, offline, and turns each leg URL (HTTPS
+      # or SSH) into an `owner/name` pair, keeping the names whose owner
+      # matches `github.repository_owner` and warning (excluding, not
+      # failing) on any that don't, since those can only ever be reached by
+      # `SHAPE_LEGS_TOKEN`. Runs only when the App secrets are present — its
+      # only consumer is the mint step below, which is guarded the same way.
+      #
+      # Each url is read by its exact key: `--name-only` lists the keys, then
+      # `--get` asks for one, as git reads it. Splitting `--get-regexp`'s
+      # `key value` lines at the first space gave a section named `members/My
+      # IRRS` the url `IRRS.url <url>`, which matched neither form and dropped
+      # that leg from the token (#741). A key holds no line break, so one per
+      # line is exact; the two steps below that print the urls read them the
+      # same way. A url holding a line break or a carriage return is skipped
+      # in all three: it could print a workflow command of its own, and git
+      # cannot clone it. And each repository is named once, however many
+      # sections or paths give it.
+      #
+      # And only what git reads (#786), by the rules the doctor and `siblings.py`
+      # read the same file by (#733): only a `submodule.<name>.url` key counts;
+      # a section whose name is empty or holds a `..` component is ignored, as is
+      # one with no `path`; a value that begins with `-` is ignored, that value
+      # alone, so an earlier one stands; nothing is read while `.gitmodules` is
+      # unmerged; and a file git refuses whole (one it cannot parse, a `path`,
+      # `url`, `ignore`, `update` or `branch` with no value, an `update` other
+      # than none, checkout, rebase or merge, a `shallow` that is no boolean, a
+      # `fetchRecurseSubmodules` that is neither a boolean nor on-demand) fails
+      # the step with its cause and the key or line, since git reads none of it
+      # and a repository named from it would be one git never fetches. The two
+      # steps below that print the urls read by the same key rules; the fetch
+      # step refuses a file git refuses, and the failing step is never reached
+      # with one.
+      - name: leg repository names from .gitmodules
+        id: leg-names
+        if: env.SHAPE_LEGS_APP_SET == 'true'
+        env:
+          REPO_OWNER: ${{ github.repository_owner }}
+        run: |
+          set -e
+          legs=""
+          if [ -f .gitmodules ] && [ -z "$(git ls-files -u -- .gitmodules)" ]; then
+            # git reads none of a file it refuses, and neither does this (#786). Whatever
+            # of the file is printed is workflow-command data: % and CR are escaped.
+            esc() { sed -e 's/%/%25/g' -e "s/$(printf '\r')/%0D/g"; }
+            if ! err=$(git config --file .gitmodules --list 2>&1 >/dev/null); then
+              err=$(printf '%s\n' "$err" | sed -n '$s/^fatal: //p' | esc)
+              printf '%s\n' "::error::.gitmodules holds a line git cannot parse${err:+ ($err)}, so git refuses the whole file: it reads none of it, and no repository is named from it. git submodule status names the line git stops at."
+              exit 1
+            fi
+            cause() { printf '%s (%s)\n' "$1" "$(printf '%s' "$key" | esc)"; }
+            us=$(printf '\001')
+            refusal=$(git config -z --file .gitmodules --list | tr '\000\n' '\n\001' | while IFS= read -r rec; do
+              case $rec in *"$us"*) value=${rec#*"$us"}; bare= ;; *) value=; bare=y ;; esac
+              key=${rec%%"$us"*}
+              section=${key%.*}
+              case $section in submodule.?*) ;; *) continue ;; esac
+              case /${section#submodule.}/ in *[/\\]..[/\\]*) continue ;; *) : ;; esac
+              field=${key##*.}
+              case $field in
+                path|url|ignore|update|branch)
+                  [ -z "$bare" ] || { case $field in ignore|update) a=an ;; *) a=a ;; esac; cause "$a $field key with no value"; break; } ;;
+                *) : ;;
+              esac
+              case $field in
+                update)
+                  case $value in none|checkout|rebase|merge) ;; *) cause "an update that is not none, checkout, rebase or merge"; break ;; esac ;;
+                shallow)
+                  git -c "x.y=$value" config --type=bool --get x.y >/dev/null 2>&1 || { cause "a shallow that is not a boolean"; break; } ;;
+                fetchrecursesubmodules)
+                  [ "$value" = on-demand ] || git -c "x.y=$value" config --type=bool --get x.y >/dev/null 2>&1 || { cause "a fetchRecurseSubmodules that is neither a boolean nor on-demand"; break; } ;;
+                *) : ;;
+              esac
+            done || true)
+            if [ -n "$refusal" ]; then
+              printf '%s\n' "::error::.gitmodules holds $refusal, so git refuses the whole file: it reads none of it, and no repository is named from it. git submodule status names the key and line git stops at."
+              exit 1
+            fi
+            while IFS= read -r key; do
+              case $key in submodule.?*.url) ;; *) continue ;; esac
+              name=${key#submodule.}
+              name=${name%.url}
+              case /$name/ in *[/\\]..[/\\]*) continue ;; *) : ;; esac
+              # A value beginning with - is ignored, that value alone: git keeps an earlier one.
+              url=$(git config --file .gitmodules --get -- "$key" '^([^-]|$)') || continue
+              git config --file .gitmodules --get -- "submodule.$name.path" '^([^-]|$)' >/dev/null || continue
+              # A url holding a line break could print a workflow command of its own.
+              case $url in *'
+          '*|*"$(printf '\r')"*) continue ;; esac
+              [ -n "$url" ] || continue
+              case "$url" in
+                https://github.com/*) repo="${url#https://github.com/}" ;;
+                git@github.com:*) repo="${url#git@github.com:}" ;;
+                *) continue ;;
+              esac
+              repo="${repo%.git}"
+              owner="${repo%%/*}"
+              name="${repo#*/}"
+              if [ "$owner" = "$REPO_OWNER" ]; then
+                case ",$legs," in *",$name,"*) continue ;; esac
+                if [ -z "$legs" ]; then
+                  legs="$name"
+                else
+                  legs="$legs,$name"
+                fi
+              else
+                echo "::warning::leg $owner/$name is owned by a different account ($owner) than this repository ($REPO_OWNER); a GitHub App installation token is per-owner, so it is excluded from the App-minted token here and can only be reached via SHAPE_LEGS_TOKEN."
+              fi
+            done < <(git config --file .gitmodules --name-only --get-regexp '\.url$' || true)
+          fi
+          echo "legs=$legs" >> "$GITHUB_OUTPUT"
+          echo "legs for the App-minted token: $legs"
+
+      # A configured App that CANNOT mint is a misconfiguration, not a
+      # degrade: unlike a missing SHAPE_LEGS_TOKEN (handled below by letting
+      # the fetch fall back and degrade), two secrets that are present but
+      # wrong mean the App id/key don't match, or the App is not installed
+      # with `contents:read` on these legs, and a human must act on that —
+      # so `continue-on-error: false` (the default, spelled out) lets this
+      # fail the job outright, and the step below turns the action's own
+      # error into one that names the two secrets and the installation.
+      - name: mint a leg-reader token from the GitHub App
+        id: app-token
+        if: env.SHAPE_LEGS_APP_SET == 'true'
+        continue-on-error: false
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
+        with:
+          app-id: ${{ secrets.SHAPE_LEGS_APP_ID }}
+          private-key: ${{ secrets.SHAPE_LEGS_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ steps.leg-names.outputs.legs }}
+          permission-contents: read
+
+      - name: fail — the GitHub App could not mint an installation token
+        if: failure() && steps.app-token.outcome == 'failure'
+        run: |
+          echo "::error::Could not mint a leg-reader installation token from the GitHub App. Check that the SHAPE_LEGS_APP_ID and SHAPE_LEGS_APP_PRIVATE_KEY secrets are correct, and that the App is installed on ${{ github.repository_owner }} with Contents: read access to the leg repositories: ${{ steps.leg-names.outputs.legs }}"
+          exit 1
+
+      # Best-effort, and its failure is CAPTURED rather than let through as a
+      # step failure: a private leg with no leg credential configured is a
+      # DEGRADE (see the two guarded steps below), never a red
+      # `actions/checkout`. That was the earlier defect: `submodules: true`
+      # on checkout hard-fails the whole job the moment a leg cannot be
+      # cloned, with no route to run the checks that do not need the legs at
+      # all.
+      #
+      # Resolution order: the App-minted token (`steps.app-token.outputs.
+      # token`) first, then the `SHAPE_LEGS_TOKEN` PAT, then no credential at
+      # all — the first one present wins, and which one won is recorded as
+      # `legs_credential` for both the operator (printed below) and the fail
+      # step further down. Whichever it is, it is scoped to THIS STEP alone
+      # via `env:` — never to the job, never onto the root checkout above —
+      # and used only through a scoped `git -c url.<...>.insteadOf=<...>`
+      # rewrite, never echoed or interpolated into a URL that gets printed.
+      # Two rewrites cover both submodule URL forms an adopted repository may
+      # carry: `https://github.com/...` and SSH `git@github.com:...`. With no
+      # credential configured this falls back to a plain, unauthenticated
+      # `git submodule update --init --recursive` — the same command that
+      # already ran here, unchanged, for a project whose legs are public. A fetch
+      # that fails over a `.gitmodules` git refuses is no such degrade: no
+      # credential cures it, so the step names the cause and fails (#786).
+      - name: fetch the legs (submodules)
+        id: submodules
+        env:
+          SHAPE_LEGS_APP_TOKEN: ${{ steps.app-token.outputs.token }}
+          SHAPE_LEGS_TOKEN: ${{ secrets.SHAPE_LEGS_TOKEN }}
+        run: |
+          set +e
+          if [ -n "$SHAPE_LEGS_APP_TOKEN" ]; then
+            legs_credential=app
+            LEG_TOKEN="$SHAPE_LEGS_APP_TOKEN"
+          elif [ -n "$SHAPE_LEGS_TOKEN" ]; then
+            legs_credential=pat
+            LEG_TOKEN="$SHAPE_LEGS_TOKEN"
+          else
+            legs_credential=none
+            LEG_TOKEN=""
+          fi
+          echo "legs_credential=$legs_credential" >> "$GITHUB_OUTPUT"
+          echo "leg credential source: $legs_credential"
+          if [ -n "$LEG_TOKEN" ]; then
+            git \
+              -c "url.https://x-access-token:${LEG_TOKEN}@github.com/.insteadOf=https://github.com/" \
+              -c "url.https://x-access-token:${LEG_TOKEN}@github.com/.insteadOf=git@github.com:" \
+              submodule update --init --recursive
+          else
+            git submodule update --init --recursive
+          fi
+          status=$?
+          set -e
+          if [ "$status" -eq 0 ]; then
+            echo "legs_available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "legs_available=false" >> "$GITHUB_OUTPUT"
+            readable=
+            if [ -f .gitmodules ] && [ -z "$(git ls-files -u -- .gitmodules)" ]; then readable=y; fi
+            if [ -n "$readable" ]; then
+              # git reads none of a file it refuses, and neither does this (#786). Whatever
+              # of the file is printed is workflow-command data: % and CR are escaped.
+              esc() { sed -e 's/%/%25/g' -e "s/$(printf '\r')/%0D/g"; }
+              if ! err=$(git config --file .gitmodules --list 2>&1 >/dev/null); then
+                err=$(printf '%s\n' "$err" | sed -n '$s/^fatal: //p' | esc)
+                printf '%s\n' "::error::.gitmodules holds a line git cannot parse${err:+ ($err)}, so git refuses the whole file: it reads none of it, and no repository is named from it. git submodule status names the line git stops at."
+                exit 1
+              fi
+              cause() { printf '%s (%s)\n' "$1" "$(printf '%s' "$key" | esc)"; }
+              us=$(printf '\001')
+              refusal=$(git config -z --file .gitmodules --list | tr '\000\n' '\n\001' | while IFS= read -r rec; do
+                case $rec in *"$us"*) value=${rec#*"$us"}; bare= ;; *) value=; bare=y ;; esac
+                key=${rec%%"$us"*}
+                section=${key%.*}
+                case $section in submodule.?*) ;; *) continue ;; esac
+                case /${section#submodule.}/ in *[/\\]..[/\\]*) continue ;; *) : ;; esac
+                field=${key##*.}
+                case $field in
+                  path|url|ignore|update|branch)
+                    [ -z "$bare" ] || { case $field in ignore|update) a=an ;; *) a=a ;; esac; cause "$a $field key with no value"; break; } ;;
+                  *) : ;;
+                esac
+                case $field in
+                  update)
+                    case $value in none|checkout|rebase|merge) ;; *) cause "an update that is not none, checkout, rebase or merge"; break ;; esac ;;
+                  shallow)
+                    git -c "x.y=$value" config --type=bool --get x.y >/dev/null 2>&1 || { cause "a shallow that is not a boolean"; break; } ;;
+                  fetchrecursesubmodules)
+                    [ "$value" = on-demand ] || git -c "x.y=$value" config --type=bool --get x.y >/dev/null 2>&1 || { cause "a fetchRecurseSubmodules that is neither a boolean nor on-demand"; break; } ;;
+                  *) : ;;
+                esac
+              done || true)
+              if [ -n "$refusal" ]; then
+                printf '%s\n' "::error::.gitmodules holds $refusal, so git refuses the whole file: it reads none of it, and no repository is named from it. git submodule status names the key and line git stops at."
+                exit 1
+              fi
+            fi
+            echo "::warning::submodule checkout failed (git exit $status) using credential source '$legs_credential'. If the legs are PRIVATE or internal sibling repositories, the default GITHUB_TOKEN cannot read them. Configure a GitHub App (SHAPE_LEGS_APP_ID + SHAPE_LEGS_APP_PRIVATE_KEY, preferred) or set SHAPE_LEGS_TOKEN — a fine-grained PAT — with contents:read on the legs, as a repository or organisation secret. Leg URLs:"
+            if [ -n "$readable" ]; then
+              git config --file .gitmodules --name-only --get-regexp '\.url$' | awk '!seen[$0]++' | while IFS= read -r key; do
+                case $key in submodule.?*.url) ;; *) continue ;; esac
+                name=${key#submodule.}
+                name=${name%.url}
+                case /$name/ in *[/\\]..[/\\]*) continue ;; *) : ;; esac
+                # A value beginning with - is ignored, that value alone: git keeps an earlier one.
+                url=$(git config --file .gitmodules --get -- "$key" '^([^-]|$)') || continue
+                git config --file .gitmodules --get -- "submodule.$name.path" '^([^-]|$)' >/dev/null || continue
+                # A url holding a line break could print a workflow command of its own.
+                case $url in *'
+          '*|*"$(printf '\r')"*) continue ;; esac
+                echo "::warning::  $url"
+              done
+            fi
+          fi
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+
+      # Standard library only. If this ever needs a `pip install`, the change
+      # is wrong: the shape must run in an org that cannot install anything.
+      # Neither of these two reads a leg's working tree, so both run
+      # regardless of whether the legs were fetched above.
+      - name: naming policy
+        run: python3 scripts/validate-repository-naming.py --project project.yaml
+
+      - name: project manifest
+        run: python3 scripts/validate-manifest.py
+
+      # The pin validator recomputes each leg's tree digest FROM the leg's own
+      # object store, so it needs the leg actually checked out — it REFUSES
+      # rather than passing on an uninitialized submodule, because an
+      # unreadable surface must fail rather than degrade. Running it only
+      # when the fetch above succeeded turns that refusal into a clean,
+      # explained skip instead of a job failure with no route around it.
+      - name: lockstep pins
+        if: steps.submodules.outputs.legs_available == 'true'
+        run: python3 scripts/validate-pins.py
+
+      - name: lockstep pins (skipped — legs unavailable)
+        if: steps.submodules.outputs.legs_available != 'true'
+        run: |
+          echo "::warning::lockstep pin check SKIPPED: the legs could not be checked out, so their trees are not available to recompute the digests in contracts/*-pin.yaml against. See the 'fetch the legs (submodules)' step above for why."
+
+      # Misconfiguration must not be silent. Neither leg credential being set
+      # degrading a project with private legs is expected and reported above;
+      # a credential that IS configured (App or PAT) that still could not
+      # check out the legs (wrong scope, missing contents:read grant, an
+      # incomplete App installation, a leg URL problem) is a finding a human
+      # must act on, so this fails the job — the only case that does, but for a
+      # `.gitmodules` git refuses, which the fetch step above fails whatever the
+      # credential, since none cures it. The root checkout above never depended
+      # on either credential, so a failure here can only mean the credential
+      # named below cannot read one of the LEG repositories.
+      - name: fail — a leg credential is configured but the legs still could not be fetched
+        if: steps.submodules.outputs.legs_available != 'true' && (env.SHAPE_LEGS_TOKEN_SET == 'true' || env.SHAPE_LEGS_APP_SET == 'true')
+        run: |
+          echo "::error::A leg credential is configured (source: ${{ steps.submodules.outputs.legs_credential }}) but 'git submodule update --init --recursive' still failed. The root checkout does not use this token — it reads with the workflow's default token — so this means the '${{ steps.submodules.outputs.legs_credential }}' credential cannot read one or more of the following LEG repositories (wrong token/App scope, a missing contents:read grant, an incomplete App installation, or a leg URL problem):"
+          if [ -f .gitmodules ] && [ -z "$(git ls-files -u -- .gitmodules)" ]; then
+            # No refusal here: the fetch step above exits 1 on a file git refuses, so
+            # this step is never reached with one.
+            git config --file .gitmodules --name-only --get-regexp '\.url$' | awk '!seen[$0]++' | while IFS= read -r key; do
+              case $key in submodule.?*.url) ;; *) continue ;; esac
+              name=${key#submodule.}
+              name=${name%.url}
+              case /$name/ in *[/\\]..[/\\]*) continue ;; *) : ;; esac
+              # A value beginning with - is ignored, that value alone: git keeps an earlier one.
+              url=$(git config --file .gitmodules --get -- "$key" '^([^-]|$)') || continue
+              git config --file .gitmodules --get -- "submodule.$name.path" '^([^-]|$)' >/dev/null || continue
+              # A url holding a line break could print a workflow command of its own.
+              case $url in *'
+          '*|*"$(printf '\r')"*) continue ;; esac
+              echo "::error::  $url"
+            done
+          fi
+          exit 1

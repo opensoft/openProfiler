@@ -4,6 +4,11 @@
 
 ## Validation
 
+- [ ] `make validate` passed from the assembly with both submodules present
+- [ ] Linked the relevant specification and implementation PRs and checked their pinned commits
+
+For implementation changes, verify the following from `code/` or link the CI results.
+
 - [ ] `pnpm test`
 - [ ] `pnpm build`
 - [ ] `cargo fmt --all --check`

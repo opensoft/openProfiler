@@ -1,0 +1,9 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    # validate.yml is a digest-pinned copy. Update it via openRepoShape.
+    exclude-paths:
+      - ".github/workflows/validate.yml"

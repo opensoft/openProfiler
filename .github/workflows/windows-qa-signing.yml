@@ -66,7 +66,7 @@ jobs:
 
       - name: Upload the unsigned QA executable
         id: unsigned
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: openprofiler-windows-qa-unsigned-${{ github.sha }}-${{ github.run_attempt }}
           path: code/target/release/opensoft-open-profiler.exe
@@ -162,7 +162,7 @@ jobs:
           } | ConvertTo-Json | Set-Content -LiteralPath qa-artifact/signing-receipt.json -Encoding utf8
 
       - name: Upload the signed QA executable and receipt
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: openprofiler-windows-qa-signed-${{ github.sha }}-${{ github.run_attempt }}
           path: qa-artifact/

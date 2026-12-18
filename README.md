@@ -238,6 +238,13 @@ and contribution guide.
 
 The [Windows QA Signing workflow](.github/workflows/windows-qa-signing.yml) builds the pinned executable and signs eligible builds on assembly `main` in the `windows-qa-signing` environment.
 
+A separate job packages that signed executable without signing privileges.
+The protected identity then signs and verifies both installers. Download the
+`openprofiler-windows-qa-installers-*` artifact for NSIS, MSI and the receipt
+with the assembly revision and SHA-256 hashes. Verify installer signatures and
+compare the installed executable with `payload_sha256`. QA artifacts expire
+after 14 days and do not publish a release.
+
 Version tags on this assembly publish Windows installers through the
 [`Windows Release`](.github/workflows/windows-release.yml) GitHub Actions
 workflow. The tag must match the version in `code/src-tauri/tauri.conf.json`; for

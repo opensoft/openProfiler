@@ -1,15 +1,23 @@
 name: Windows Release
 
 on:
-  push:
-    tags:
-      - "v*"
   pull_request:
     paths:
       - ".github/workflows/windows-release.yml"
+      - "scripts/verify-windows-release.ps1"
+      - "scripts/test-windows-release.ps1"
       - "code"
       - "contracts/code-pin.yaml"
   workflow_dispatch:
+    inputs:
+      signing_run:
+        description: 'Accepted main signing run ID. Leave both inputs empty for a packaging check.'
+        type: string
+      receipt_sha256:
+        description: 'SHA-256 of the approved installer-receipt.json. Required for promotion.'
+        type: string
+
+permissions: {}
 
 concurrency:
   group: windows-release-${{ github.ref }}
@@ -18,6 +26,7 @@ concurrency:
 jobs:
   build-windows:
     name: Build Windows installers
+    if: github.event_name == 'pull_request' || (inputs.signing_run == '' && inputs.receipt_sha256 == '')
     runs-on: windows-latest
     defaults:
       run:
@@ -29,6 +38,11 @@ jobs:
         with:
           persist-credentials: false
           submodules: true
+
+      - name: Test installer verification
+        shell: pwsh
+        working-directory: .
+        run: ./scripts/test-windows-release.ps1
 
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
         with:
@@ -57,11 +71,8 @@ jobs:
         run: |
           $appVersion = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
 
-          if ("${{ github.ref_type }}" -eq "tag") {
-            $expectedTag = "v$appVersion"
-            if ("${{ github.ref_name }}" -ne $expectedTag) {
-              throw "Release tag ${{ github.ref_name }} must match app version $expectedTag"
-            }
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -cne "v$appVersion") {
+            throw 'Release tag must match the application version'
           }
 
       - name: Validate application
@@ -120,77 +131,77 @@ jobs:
           }
 
   publish-release:
-    name: Publish GitHub prerelease
-    if: github.event_name == 'push' && github.ref_type == 'tag'
-    needs: build-windows
+    name: Promote accepted Windows installers
+    if: >-
+      github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/tags/v') &&
+      inputs.signing_run != '' && inputs.receipt_sha256 != ''
     runs-on: windows-latest
+    timeout-minutes: 15
     permissions:
       actions: read
       contents: write
     steps:
-      - name: Download Windows installers
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          pattern: openProfiler-*
-          path: release-assets
-          merge-multiple: true
-
-      - name: Publish GitHub prerelease
+          persist-credentials: false
+          submodules: true
+      - name: Bind tag to the successful main signing run
+        id: source
         shell: pwsh
         env:
-          GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SIGNING_RUN: ${{ inputs.signing_run }}
+          RECEIPT: ${{ inputs.receipt_sha256 }}
         run: |
-          $assets = @(
-            Get-ChildItem release-assets -Recurse -File |
-              Where-Object {
-                $_.Extension -eq ".msi" -or $_.Name -like "*-setup.exe"
-              }
-          )
-
-          if (-not ($assets | Where-Object { $_.Extension -eq ".msi" })) {
-            throw "The Windows build did not produce an MSI installer"
+          $version = (Get-Content code/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          if ($env:GITHUB_REF -cne "refs/tags/v$version" -or
+              $env:SIGNING_RUN -notmatch '^[1-9][0-9]*$' -or $env:RECEIPT -notmatch '^[0-9a-f]{64}$') {
+            throw 'Dispatch on the exact version tag with the approved signing run and receipt digest'
           }
-          if (-not ($assets | Where-Object { $_.Name -like "*-setup.exe" })) {
-            throw "The Windows build did not produce an NSIS setup executable"
+          $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:SIGNING_RUN" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $run.conclusion -ne 'success' -or
+              $run.path -cne '.github/workflows/windows-qa-signing.yml' -or
+              $run.head_repository.full_name -ne $env:GITHUB_REPOSITORY -or
+              $run.head_branch -cne 'main' -or $run.event -notin 'push','workflow_dispatch' -or
+              $run.head_sha -cne $env:GITHUB_SHA -or (git rev-parse HEAD) -cne $env:GITHUB_SHA) {
+            throw 'The release must use the signed main build of this exact commit'
           }
+          "attempt=$($run.run_attempt)" >> $env:GITHUB_OUTPUT
+          "version=$version" >> $env:GITHUB_OUTPUT
 
-          @"
-          Windows installer preview for openProfiler.
+      - name: Download only the signed installer pair
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: ${{ inputs.signing_run }}
+          name: openprofiler-windows-qa-installers-${{ github.sha }}-${{ steps.source.outputs.attempt }}
+          path: release-assets
 
-          This build is not code-signed yet, so Windows SmartScreen may show a warning.
-          Install the NSIS `-setup.exe` package for the standard per-user installation and Start-menu shortcut.
-          "@ | Set-Content release-notes.md
-
-          $tag = "${{ github.ref_name }}"
-          & gh release view $tag --json tagName *> $null
-          $releaseExists = $LASTEXITCODE -eq 0
-
-          if ($releaseExists) {
-            $arguments = @("release", "upload", $tag)
-            $arguments += $assets.FullName
-            $arguments += "--clobber"
-            & gh @arguments
-            if ($LASTEXITCODE -eq 0) {
-              & gh release edit $tag `
-                --title "openProfiler $tag" `
-                --notes-file release-notes.md `
-                --prerelease
-            }
-          } else {
-            $arguments = @("release", "create", $tag)
-            $arguments += $assets.FullName
-            $arguments += @(
-              "--title",
-              "openProfiler $tag",
-              "--notes-file",
-              "release-notes.md",
-              "--prerelease",
-              "--verify-tag"
-            )
-            & gh @arguments
+      - name: Verify the acceptance receipt and publish once
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SIGNING_RUN: ${{ inputs.signing_run }}
+          RECEIPT: ${{ inputs.receipt_sha256 }}
+          VERSION: ${{ steps.source.outputs.version }}
+          ATTEMPT: ${{ steps.source.outputs.attempt }}
+        run: |
+          $params = @{
+            Directory = 'release-assets'
+            ReceiptSha256 = $env:RECEIPT
+            Revision = $env:GITHUB_SHA
+            RunId = $env:SIGNING_RUN
+            Attempt = $env:ATTEMPT
+            Version = $env:VERSION
           }
-
-          if ($LASTEXITCODE -ne 0) {
-            throw "GitHub CLI failed to publish the release"
+          ./scripts/verify-windows-release.ps1 @params
+          $files = @(Get-ChildItem -LiteralPath release-assets -File -Force).FullName
+          $tag = "v$env:VERSION"
+          $notes = "Signed Windows installers for openProfiler $tag. Use the setup executable for per-user installation. Verify downloads against installer-receipt.json (SHA-256 $env:RECEIPT)."
+          # The commits endpoint resolves both lightweight and annotated tags.
+          $remote = gh api "repos/$env:GITHUB_REPOSITORY/commits/refs/tags/$tag" --jq .sha
+          if ($LASTEXITCODE -ne 0 -or $remote -cne $env:GITHUB_SHA) {
+            throw 'The release tag is missing or moved since dispatch'
           }
+          gh release create $tag @files --verify-tag --prerelease --title "openProfiler $tag" --notes $notes
+          if ($LASTEXITCODE -ne 0) { throw 'Publication failed. Existing releases are never overwritten.' }

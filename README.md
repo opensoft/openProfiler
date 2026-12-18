@@ -247,28 +247,33 @@ with the assembly revision and SHA-256 hashes. Verify installer signatures and
 compare the installed executable with its own installer’s `payload_sha256`. Signed QA artifacts expire
 after 14 days and do not publish a release.
 
-Version tags on this assembly publish Windows installers through the
-[`Windows Release`](.github/workflows/windows-release.yml) GitHub Actions
-workflow. The tag must match the version in `code/src-tauri/tauri.conf.json`; for
-example, version `0.1.4` is released with tag `v0.1.4`.
+### Publish the accepted Windows installers
 
-The tagged GitHub prerelease contains:
+The [Windows Release](.github/workflows/windows-release.yml) workflow keeps
+packaging checks separate from publication. A pull request or manual run with
+empty inputs builds unsigned test artifacts. This process applies only to commits containing
+the promotion workflow and verifier. Before tagging, inspect
+`git show <commit>:.github/workflows/windows-release.yml`. Never tag a legacy
+candidate such as `57bd031` for this release. Its workflow would automatically
+publish unsigned builds on tag push.
 
-- an NSIS `-setup.exe` installer for the standard per-user installation;
-- an MSI installer.
-
-Every build also retains both installers as GitHub Actions artifacts on the
-exact workflow run.
-
-The NSIS installer creates an **openProfiler** Start-menu shortcut. These
-preview installers are not code-signed yet, so Windows SmartScreen may display
-a warning. Code-signing material must be supplied through GitHub Secrets and
-must never be committed.
-
-Pull requests that change release inputs build the same installers so packaging
-failures are caught before merge. The workflow can also be started manually
-from **Actions → Windows Release**. Pull-request and manual runs retain the
-installers as workflow artifacts but do not create a GitHub Release.
+1. Run Windows QA Signing on the assembly's main commit. Collect the two
+   installed payload hashes, installer signatures and the SHA-256 of the
+   original `installer-receipt.json` in the release record.
+2. Complete the [MVP acceptance checklist](spec/releases/v0.2.0.md) and record
+   release owner approval. Keep the previous release and the service rollback
+   procedure available. If the signed artifacts expire, sign and qualify the
+   replacement before continuing.
+3. Tag the exact signed assembly commit with `v` and the application version.
+   Dispatch Windows Release on that tag with `signing_run` and
+   `receipt_sha256` from the approved record. The job verifies the source run,
+   receipt, signatures, timestamps and both installer hashes. It creates a
+   GitHub prerelease with the signed per-user setup executable, MSI and receipt.
+   It never replaces assets on an existing release.
+4. Download all three files into an empty folder and run
+   `scripts/verify-windows-release.ps1` with the folder, receipt digest, full
+   revision, run ID, attempt and version from the acceptance record. If the
+   check fails, stop distribution and use the last verified release.
 
 ## Compatible metadata
 

@@ -10,6 +10,13 @@ database. It relies on profile directories created by
 setup, then makes one of those local credentials active in the provider's
 standard user home.
 
+## Release plan
+
+The [v0.2.0 MVP](https://github.com/opensoft/openProfiler-spec/blob/6711a201dbfaa56568cd213b29dd44ea6d41f424/releases/v0.2.0.md) defines how one company account
+decision governs new work across desktops, Hermes, Medx and Ledger.
+Qualification is open. See the [evidence and remaining tasks](https://github.com/opensoft/openProfiler-spec/blob/6711a201dbfaa56568cd213b29dd44ea6d41f424/specs/002-shared-account-status/tasks.md)
+and the [roadmap through v1.0](https://github.com/opensoft/openProfiler-spec/blob/6711a201dbfaa56568cd213b29dd44ea6d41f424/releases/README.md).
+
 ## Get started
 
 Clone the [openRepoShape](https://github.com/opensoft/openRepoShape) Triad from this repository.

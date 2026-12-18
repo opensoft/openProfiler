@@ -238,11 +238,13 @@ and contribution guide.
 
 The [Windows QA Signing workflow](.github/workflows/windows-qa-signing.yml) builds the pinned executable and signs eligible builds on assembly `main` in the `windows-qa-signing` environment.
 
-A separate job packages that signed executable without signing privileges.
+The workflow sets the MSI and NSIS bundle markers before signing each copy.
+A separate job without signing privileges extracts both packages and verifies
+the embedded executables against the signed inputs.
 The protected identity then signs and verifies both installers. Download the
 `openprofiler-windows-qa-installers-*` artifact for NSIS, MSI and the receipt
 with the assembly revision and SHA-256 hashes. Verify installer signatures and
-compare the installed executable with `payload_sha256`. QA artifacts expire
+compare the installed executable with its own installer’s `payload_sha256`. Signed QA artifacts expire
 after 14 days and do not publish a release.
 
 Version tags on this assembly publish Windows installers through the

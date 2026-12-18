@@ -82,7 +82,8 @@ jobs:
     needs: build
     outputs:
       artifact-id: ${{ steps.signed.outputs.artifact-id }}
-      sha256: ${{ steps.verified.outputs.sha256 }}
+      msi: ${{ steps.verified.outputs.msi }}
+      nsis: ${{ steps.verified.outputs.nsis }}
     runs-on: windows-latest
     timeout-minutes: 15
     environment: windows-qa-signing
@@ -113,6 +114,21 @@ jobs:
               (Get-AuthenticodeSignature -LiteralPath $exe).Status -ne 'NotSigned') {
             throw 'Signing input differs from the unsigned build for this run'
           }
+          # Tauri 2.11 patch_binary rewrites UNK during packaging and restores the
+          # input afterward. Finalize each format before Authenticode signs it.
+          $image = [IO.File]::ReadAllBytes($exe)
+          $marker = '__TAURI_BUNDLE_TYPE_VAR_UNK'
+          $text = [Text.Encoding]::Latin1.GetString($image)
+          $index = $text.IndexOf($marker, [StringComparison]::Ordinal)
+          if ($index -lt 0 -or $index -ne $text.LastIndexOf($marker, [StringComparison]::Ordinal)) {
+            throw 'Expected exactly one Tauri bundle marker. Check the pinned CLI.'
+          }
+          $formats = @{ msi = 'MSI'; nsis = 'NSS' }
+          foreach ($kind in $formats.Keys) {
+            $bytes = [Text.Encoding]::ASCII.GetBytes($formats[$kind])
+            $bytes.CopyTo($image, ($index + $marker.Length - 3))
+            [IO.File]::WriteAllBytes((Join-Path $items[0].DirectoryName "payload-$kind.exe"), $image)
+          }
 
       - name: Authenticate the dedicated QA signer
         uses: azure/login@f5d393ae46f8fde4be8b75f32e3fc50e654ad0ca # v3.0.1
@@ -127,7 +143,8 @@ jobs:
           endpoint: ${{ vars.SIGNING_ENDPOINT }}
           signing-account-name: ${{ vars.SIGNING_ACCOUNT_NAME }}
           certificate-profile-name: OpenSoftPublicProfile
-          files: ${{ github.workspace }}\qa-artifact\opensoft-open-profiler.exe
+          files-folder: ${{ github.workspace }}\qa-artifact
+          files-folder-filter: exe
           file-digest: SHA256
           timestamp-rfc3161: http://timestamp.acs.microsoft.com
           timestamp-digest: SHA256
@@ -154,8 +171,19 @@ jobs:
               $signature.SignerCertificate.Subject -notmatch '(^|,\s*)O=Opensoft Inc(,|$)') {
             throw 'Expected a trusted, timestamped Opensoft Inc signature'
           }
-          "sha256=$((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash)" >> $env:GITHUB_OUTPUT
+          $payloads = [ordered]@{}
+          foreach ($kind in 'msi', 'nsis') {
+            $file = "qa-artifact/payload-$kind.exe"
+            $signed = Get-AuthenticodeSignature -LiteralPath $file
+            if ($signed.Status -ne 'Valid' -or !$signed.TimeStamperCertificate -or
+                $signed.SignerCertificate.Subject -notmatch '(^|,\s*)O=Opensoft Inc(,|$)') {
+              throw "Invalid $kind payload signature"
+            }
+            $payloads[$kind] = (Get-FileHash -LiteralPath $file).Hash
+            "$kind=$($payloads[$kind])" >> $env:GITHUB_OUTPUT
+          }
           [ordered]@{
+            payloads = $payloads
             revision = $env:GITHUB_SHA
             run_id = $env:GITHUB_RUN_ID
             run_attempt = $env:GITHUB_RUN_ATTEMPT
@@ -214,17 +242,13 @@ jobs:
         working-directory: code
         shell: pwsh
         env:
-          SIGNED_SHA256: ${{ needs.sign.outputs.sha256 }}
+          MSI_PAYLOAD: ${{ needs.sign.outputs.msi }}
+          NSIS_PAYLOAD: ${{ needs.sign.outputs.nsis }}
         run: |
           $ErrorActionPreference = 'Stop'
           $version = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
           if ($version -notmatch '^\d+\.\d+\.\d+$' -or $version -ne (Get-Content package.json -Raw | ConvertFrom-Json).version) {
             throw 'Expected matching numeric desktop versions'
-          }
-          $source = '../qa-artifact/opensoft-open-profiler.exe'
-          if ((Get-FileHash $source).Hash -ne $env:SIGNED_SHA256 -or
-              (Get-AuthenticodeSignature $source).Status -ne 'Valid') {
-            throw 'Signed application differs from this build'
           }
           pnpm install --frozen-lockfile
           if ($LASTEXITCODE) { throw 'Dependency installation failed' }
@@ -232,14 +256,34 @@ jobs:
           if ($LASTEXITCODE) { throw 'Frontend build failed' }
           New-Item -ItemType Directory -Force -Path target/release, ../installers | Out-Null
           $exe = 'target/release/opensoft-open-profiler.exe'
-          Copy-Item -LiteralPath $source -Destination $exe
-          pnpm tauri bundle --bundles 'nsis,msi'
-          if ($LASTEXITCODE -or (Get-FileHash $exe).Hash -ne $env:SIGNED_SHA256) {
-            throw 'Packaging failed or modified the signed payload'
+          $expected = @{ msi = $env:MSI_PAYLOAD; nsis = $env:NSIS_PAYLOAD }
+          foreach ($kind in 'msi', 'nsis') {
+            Copy-Item -LiteralPath "../qa-artifact/payload-$kind.exe" -Destination $exe -Force
+            if ((Get-FileHash $exe).Hash -ne $expected[$kind] -or
+                (Get-AuthenticodeSignature $exe).Status -ne 'Valid') {
+              throw "Unexpected $kind signing input"
+            }
+            pnpm tauri bundle --bundles $kind
+            if ($LASTEXITCODE) { throw "Failed to package $kind" }
           }
           $msi = @(Get-ChildItem target/release/bundle/msi -File -Filter '*.msi')
           $nsis = @(Get-ChildItem target/release/bundle/nsis -File -Filter '*-setup.exe')
           if ($msi.Count -ne 1 -or $nsis.Count -ne 1) { throw 'Expected exactly two installers' }
+
+          # Inspect the actual contents independently of Tauri's restored build directory.
+          $root = Join-Path $env:RUNNER_TEMP 'check-payloads'
+          $admin = Start-Process msiexec.exe -ArgumentList '/a',('"' + $msi[0].FullName + '"'),'/qn',('TARGETDIR="' + $root + '\msi"') -Wait -PassThru
+          if ($admin.ExitCode) { throw 'MSI administrative extraction failed' }
+          & 7z.exe x -y "-o$root\nsis" $nsis[0].FullName 'opensoft-open-profiler.exe' -r
+          if ($LASTEXITCODE) { throw 'NSIS extraction failed' }
+          foreach ($kind in 'msi', 'nsis') {
+            $contents = @(Get-ChildItem "$root\$kind" -Recurse -File -Filter 'opensoft-open-profiler.exe')
+            if ($contents.Count -ne 1 -or
+                (Get-FileHash -LiteralPath $contents[0].FullName).Hash -ne $expected[$kind] -or
+                (Get-AuthenticodeSignature -LiteralPath $contents[0].FullName).Status -ne 'Valid') {
+              throw "Embedded $kind executable failed signature or digest verification"
+            }
+          }
           Copy-Item -LiteralPath $msi[0].FullName -Destination "../installers/openProfiler_$($version)_x64.msi"
           Copy-Item -LiteralPath $nsis[0].FullName -Destination "../installers/openProfiler_$($version)_x64-setup.exe"
           "version=$version" >> $env:GITHUB_OUTPUT
@@ -330,7 +374,8 @@ jobs:
       - name: Verify publisher and timestamp and record the signed hashes
         shell: pwsh
         env:
-          PAYLOAD_SHA256: ${{ needs.sign.outputs.sha256 }}
+          MSI_PAYLOAD: ${{ needs.sign.outputs.msi }}
+          NSIS_PAYLOAD: ${{ needs.sign.outputs.nsis }}
         run: |
           $assets = foreach ($file in (Get-ChildItem -LiteralPath installers -File)) {
             $signature = Get-AuthenticodeSignature -LiteralPath $file.FullName
@@ -340,6 +385,7 @@ jobs:
             }
             [ordered]@{
               file = $file.Name
+              payload_sha256 = $(if ($file.Extension -eq '.msi') { $env:MSI_PAYLOAD } else { $env:NSIS_PAYLOAD })
               sha256 = (Get-FileHash -LiteralPath $file.FullName).Hash
               signer_thumbprint = $signature.SignerCertificate.Thumbprint
             }
@@ -350,7 +396,6 @@ jobs:
             revision = $env:GITHUB_SHA
             run_id = $env:GITHUB_RUN_ID
             run_attempt = $env:GITHUB_RUN_ATTEMPT
-            payload_sha256 = $env:PAYLOAD_SHA256
             installers = $assets
           } | ConvertTo-Json -Depth 5 | Set-Content installers/installer-receipt.json -Encoding utf8
       - name: Upload the signed QA installers and receipt

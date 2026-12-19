@@ -18,13 +18,13 @@ an account once for participating desktops, Hermes, Medx and Ledger.
 See the [signed downloads and acceptance record](https://github.com/opensoft/openProfiler-spec/blob/fe39fb7deab503daadf5ef5dcedfb459218490a4/releases/v0.2.0.md)
 and [shared status evidence](https://github.com/opensoft/openProfiler-spec/blob/fe39fb7deab503daadf5ef5dcedfb459218490a4/specs/002-shared-account-status/tasks.md).
 
-The [v0.3.0 Windows candidate](https://github.com/opensoft/openProfiler-spec/blob/c4221314060262e8deaedfaf2a96df03defd0580/releases/v0.3.0.md)
+The [v0.3.0 Windows candidate](https://github.com/opensoft/openProfiler-spec/blob/5f4acacf9c609fc9094836902c2f4d0a72abc798/releases/v0.3.0.md)
 is in qualification. To review approved profiles, configure a dedicated
-catalog client and managed roots using the [desktop setup guide](https://github.com/opensoft/openProfiler-code/blob/6986e1a90fc814c8fbd580b1e62f624d5ed78b6d/README.md#company-profile-catalog-in-v030).
+catalog client and managed roots using the [desktop setup guide](https://github.com/opensoft/openProfiler-code/blob/e44811366816664ddf06c0a3f489770059bf3f34/README.md#company-profile-catalog-in-v030).
 Select **Browse company profiles**, sign in to the catalog, select the
 profiles and choose **Review import**. Only **Apply import** commits profile
 metadata. New entries still need verified credentials. See the
-[roadmap through v1.0](https://github.com/opensoft/openProfiler-spec/blob/c4221314060262e8deaedfaf2a96df03defd0580/releases/README.md).
+[roadmap through v1.0](https://github.com/opensoft/openProfiler-spec/blob/5f4acacf9c609fc9094836902c2f4d0a72abc798/releases/README.md).
 
 ## Get started
 

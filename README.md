@@ -12,10 +12,14 @@ standard user home.
 
 ## Release plan
 
-The [v0.2.0 MVP](https://github.com/opensoft/openProfiler-spec/blob/6711a201dbfaa56568cd213b29dd44ea6d41f424/releases/v0.2.0.md) defines how one company account
-decision governs new work across desktops, Hermes, Medx and Ledger.
-Qualification is open. See the [evidence and remaining tasks](https://github.com/opensoft/openProfiler-spec/blob/6711a201dbfaa56568cd213b29dd44ea6d41f424/specs/002-shared-account-status/tasks.md)
-and the [roadmap through v1.0](https://github.com/opensoft/openProfiler-spec/blob/6711a201dbfaa56568cd213b29dd44ea6d41f424/releases/README.md).
+The [v0.2.0 Windows MVP prerelease](https://github.com/opensoft/openProfiler/releases/tag/v0.2.0)
+shipped on 19 December 2026 UTC. A company operator can pause or reactivate
+an account once for participating desktops, Hermes, Medx and Ledger.
+See the [signed downloads and acceptance record](https://github.com/opensoft/openProfiler-spec/blob/fe39fb7deab503daadf5ef5dcedfb459218490a4/releases/v0.2.0.md)
+and [shared status evidence](https://github.com/opensoft/openProfiler-spec/blob/fe39fb7deab503daadf5ef5dcedfb459218490a4/specs/002-shared-account-status/tasks.md).
+
+The [roadmap through v1.0](https://github.com/opensoft/openProfiler-spec/blob/fe39fb7deab503daadf5ef5dcedfb459218490a4/releases/README.md)
+proposes company profile discovery and reviewed import for v0.3.0.
 
 ## Get started
 

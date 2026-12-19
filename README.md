@@ -20,7 +20,7 @@ and [shared status evidence](https://github.com/opensoft/openProfiler-spec/blob/
 
 The [v0.3.0 Windows candidate](https://github.com/opensoft/openProfiler-spec/blob/5f4acacf9c609fc9094836902c2f4d0a72abc798/releases/v0.3.0.md)
 is in qualification. To review approved profiles, configure a dedicated
-catalog client and managed roots using the [desktop setup guide](https://github.com/opensoft/openProfiler-code/blob/e44811366816664ddf06c0a3f489770059bf3f34/README.md#company-profile-catalog-in-v030).
+catalog client and managed roots using the [desktop setup guide](https://github.com/opensoft/openProfiler-code/blob/579301327a219e8f071950ce8a8e4f4e3f108fad/README.md#company-profile-catalog-in-v030).
 Select **Browse company profiles**, sign in to the catalog, select the
 profiles and choose **Review import**. Only **Apply import** commits profile
 metadata. New entries still need verified credentials. See the

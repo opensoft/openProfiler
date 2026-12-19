@@ -12,19 +12,22 @@ standard user home.
 
 ## Release plan
 
+The [v0.3.0 Windows prerelease](https://github.com/opensoft/openProfiler/releases/tag/v0.3.0)
+shipped on 19 December 2026 UTC. The [release record](https://github.com/opensoft/openProfiler-spec/blob/b5151aa20d291cfc33417e540f453f9f60345493/releases/v0.3.0.md)
+includes the installer checksums, two-company catalog checks and rollback results.
+
+To review approved profiles, configure a dedicated
+catalog client and managed roots using the [desktop setup guide](https://github.com/opensoft/openProfiler-code/blob/579301327a219e8f071950ce8a8e4f4e3f108fad/README.md#company-profile-catalog-in-v030).
+Select **Browse company profiles**, sign in to the catalog, select the
+profiles and choose **Review import**. Only **Apply import** commits profile
+metadata. New entries still need verified credentials. Hosted vault access is next on the
+[roadmap through v1.0](https://github.com/opensoft/openProfiler-spec/blob/b5151aa20d291cfc33417e540f453f9f60345493/releases/README.md).
+
 The [v0.2.0 Windows MVP prerelease](https://github.com/opensoft/openProfiler/releases/tag/v0.2.0)
 shipped on 19 December 2026 UTC. A company operator can pause or reactivate
 an account once for participating desktops, Hermes, Medx and Ledger.
 See the [signed downloads and acceptance record](https://github.com/opensoft/openProfiler-spec/blob/fe39fb7deab503daadf5ef5dcedfb459218490a4/releases/v0.2.0.md)
 and [shared status evidence](https://github.com/opensoft/openProfiler-spec/blob/fe39fb7deab503daadf5ef5dcedfb459218490a4/specs/002-shared-account-status/tasks.md).
-
-The [v0.3.0 Windows candidate](https://github.com/opensoft/openProfiler-spec/blob/5f4acacf9c609fc9094836902c2f4d0a72abc798/releases/v0.3.0.md)
-is in qualification. To review approved profiles, configure a dedicated
-catalog client and managed roots using the [desktop setup guide](https://github.com/opensoft/openProfiler-code/blob/579301327a219e8f071950ce8a8e4f4e3f108fad/README.md#company-profile-catalog-in-v030).
-Select **Browse company profiles**, sign in to the catalog, select the
-profiles and choose **Review import**. Only **Apply import** commits profile
-metadata. New entries still need verified credentials. See the
-[roadmap through v1.0](https://github.com/opensoft/openProfiler-spec/blob/5f4acacf9c609fc9094836902c2f4d0a72abc798/releases/README.md).
 
 ## Get started
 

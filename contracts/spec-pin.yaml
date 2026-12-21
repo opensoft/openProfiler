@@ -21,7 +21,7 @@ leg_role: spec
 source_repository: opensoft/openProfiler-spec
 submodule_path: "spec"
 
-commit: "5c092064b1f2a885f35fafaa4ec65c40853f771b"
+commit: "ebabaa00fcce436d7228040a70a754a274700a67"
 revision_kind: commit
 
 digest_algorithm: sha256
@@ -36,7 +36,7 @@ digest_algorithm: sha256
 # <oid>`, so a leg's own pin moving is drift too.
 digest_definition: sorted-ls-tree-r-v1
 digests:
-  tree_sha256: "e138663bf24d1ec2e0a122ace1e6abfca6c61e46087e1b5dcba0a2b511751c67"
+  tree_sha256: "c48530f09477fa7defdee86d95e263922be0c15dc3b3e47e893fe75179483f57"
 
 verify_pin: scripts/validate-pins.py
 resync_runbook: "README.md#the-lockstep-invariant"

@@ -6,6 +6,7 @@ on:
       - ".github/workflows/windows-release.yml"
       - "scripts/verify-windows-release.ps1"
       - "scripts/test-windows-release.ps1"
+      - "scripts/nsis-finalize.ps1"
       - "code"
       - "contracts/code-pin.yaml"
   workflow_dispatch:

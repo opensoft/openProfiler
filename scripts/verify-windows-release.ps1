@@ -20,6 +20,8 @@ if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $ReceiptSha256)
 $receipt = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
 if ($receipt.version -cne $Version -or $receipt.revision -cne $Revision -or
     $receipt.run_id -ne $RunId -or $receipt.run_attempt -ne $Attempt -or
+    $receipt.nsis_uninstaller_sha256 -isnot [string] -or
+    $receipt.nsis_uninstaller_sha256 -notmatch '^[a-f0-9]{64}$' -or
     @($receipt.installers).Count -ne 2) {
     throw 'Receipt does not identify this version, commit and signing attempt'
 }

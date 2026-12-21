@@ -5,11 +5,15 @@ on:
     branches: [main]
     paths:
       - ".github/workflows/windows-qa-signing.yml"
+      - "scripts/*nsis*"
+      - "scripts/verify-windows-release.ps1"
       - "code"
       - "contracts/code-pin.yaml"
   pull_request:
     paths:
       - ".github/workflows/windows-qa-signing.yml"
+      - "scripts/*nsis*"
+      - "scripts/verify-windows-release.ps1"
       - "code"
       - "contracts/code-pin.yaml"
   workflow_dispatch:
@@ -29,6 +33,7 @@ jobs:
     outputs:
       artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
       sha256: ${{ steps.stage.outputs.sha256 }}
+      uninstaller: ${{ steps.stage.outputs.uninstaller }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -48,13 +53,23 @@ jobs:
         with:
           workspaces: code -> target
 
+      - name: Test receipt and uninstaller checks
+        shell: pwsh
+        run: ../scripts/test-windows-release.ps1
+
       - name: Build the application
         run: |
           pnpm install --frozen-lockfile
           pnpm tauri build --no-bundle --ci
           git diff --exit-code -- Cargo.lock pnpm-lock.yaml
 
-      - name: Record the unsigned executable digest
+      - name: Export the NSIS uninstaller for the isolated signing job
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path ../unsigned | Out-Null
+          ../scripts/bundle-nsis.ps1 -Phase export -Directory ../unsigned
+
+      - name: Record the unsigned executable digests
         id: stage
         shell: pwsh
         run: |
@@ -62,14 +77,16 @@ jobs:
           if ((Get-AuthenticodeSignature -LiteralPath $exe).Status -ne 'NotSigned') {
             throw 'The build must supply an unsigned executable'
           }
+          Copy-Item -LiteralPath $exe -Destination ../unsigned
           "sha256=$((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash)" >> $env:GITHUB_OUTPUT
+          "uninstaller=$((Get-FileHash -LiteralPath ../unsigned/uninstall.exe).Hash)" >> $env:GITHUB_OUTPUT
 
       - name: Upload the unsigned QA executable
         id: unsigned
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: openprofiler-windows-qa-unsigned-${{ github.sha }}-${{ github.run_attempt }}
-          path: code/target/release/opensoft-open-profiler.exe
+          path: unsigned/
           if-no-files-found: error
           retention-days: 2
 
@@ -84,6 +101,7 @@ jobs:
       artifact-id: ${{ steps.signed.outputs.artifact-id }}
       msi: ${{ steps.verified.outputs.msi }}
       nsis: ${{ steps.verified.outputs.nsis }}
+      uninstaller: ${{ steps.verified.outputs.uninstaller }}
     runs-on: windows-latest
     timeout-minutes: 15
     environment: windows-qa-signing
@@ -102,13 +120,20 @@ jobs:
         shell: pwsh
         env:
           EXPECTED_SHA256: ${{ needs.build.outputs.sha256 }}
+          UNINSTALLER_SHA256: ${{ needs.build.outputs.uninstaller }}
         run: |
           $items = @(Get-ChildItem -LiteralPath qa-artifact -Force)
-          if ($items.Count -ne 1 -or $items[0].PSIsContainer -or
-              $items[0].Name -ne 'opensoft-open-profiler.exe') {
+          if ($items.Count -ne 2 -or @($items | Where-Object { $_.PSIsContainer -or $_.LinkType }).Count -or
+              $items.Name -cnotcontains 'opensoft-open-profiler.exe' -or $items.Name -cnotcontains 'uninstall.exe') {
             throw 'Unexpected signing input'
           }
-          $exe = $items[0].FullName
+          $uninstaller = 'qa-artifact/uninstall.exe'
+          if ($env:UNINSTALLER_SHA256 -notmatch '^[A-F0-9]{64}$' -or
+              (Get-FileHash -LiteralPath $uninstaller).Hash -ne $env:UNINSTALLER_SHA256 -or
+              (Get-AuthenticodeSignature -LiteralPath $uninstaller).Status -ne 'NotSigned') {
+            throw 'Uninstaller differs from this run or was already signed'
+          }
+          $exe = (Get-Item -LiteralPath qa-artifact/opensoft-open-profiler.exe).FullName
           if ($env:EXPECTED_SHA256 -notmatch '^[A-F0-9]{64}$' -or
               (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $env:EXPECTED_SHA256 -or
               (Get-AuthenticodeSignature -LiteralPath $exe).Status -ne 'NotSigned') {
@@ -172,8 +197,8 @@ jobs:
             throw 'Expected a trusted, timestamped Opensoft Inc signature'
           }
           $payloads = [ordered]@{}
-          foreach ($kind in 'msi', 'nsis') {
-            $file = "qa-artifact/payload-$kind.exe"
+          foreach ($kind in 'msi', 'nsis', 'uninstaller') {
+            $file = if ($kind -eq 'uninstaller') { 'qa-artifact/uninstall.exe' } else { "qa-artifact/payload-$kind.exe" }
             $signed = Get-AuthenticodeSignature -LiteralPath $file
             if ($signed.Status -ne 'Valid' -or !$signed.TimeStamperCertificate -or
                 $signed.SignerCertificate.Subject -notmatch '(^|,\s*)O=Opensoft Inc(,|$)') {
@@ -244,6 +269,7 @@ jobs:
         env:
           MSI_PAYLOAD: ${{ needs.sign.outputs.msi }}
           NSIS_PAYLOAD: ${{ needs.sign.outputs.nsis }}
+          UNINSTALLER_SHA256: ${{ needs.sign.outputs.uninstaller }}
         run: |
           $ErrorActionPreference = 'Stop'
           $version = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
@@ -263,8 +289,12 @@ jobs:
                 (Get-AuthenticodeSignature $exe).Status -ne 'Valid') {
               throw "Unexpected $kind signing input"
             }
-            pnpm tauri bundle --bundles $kind
-            if ($LASTEXITCODE) { throw "Failed to package $kind" }
+            if ($kind -eq 'nsis') {
+              ../scripts/bundle-nsis.ps1 -Phase embed -Directory ../qa-artifact -UninstallerSha256 $env:UNINSTALLER_SHA256
+            } else {
+              pnpm tauri bundle --bundles msi
+              if ($LASTEXITCODE) { throw 'Failed to package MSI' }
+            }
           }
           $msi = @(Get-ChildItem target/release/bundle/msi -File -Filter '*.msi')
           $nsis = @(Get-ChildItem target/release/bundle/nsis -File -Filter '*-setup.exe')
@@ -301,6 +331,9 @@ jobs:
   sign-installers:
     name: Sign and verify Windows QA installers
     needs: [sign, bundle]
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      receipt: ${{ steps.receipt.outputs.sha256 }}
     if: >-
       github.repository == 'opensoft/openProfiler' &&
       github.ref == 'refs/heads/main' &&
@@ -372,10 +405,12 @@ jobs:
           exclude-interactive-browser-credential: true
 
       - name: Verify publisher and timestamp and record the signed hashes
+        id: receipt
         shell: pwsh
         env:
           MSI_PAYLOAD: ${{ needs.sign.outputs.msi }}
           NSIS_PAYLOAD: ${{ needs.sign.outputs.nsis }}
+          UNINSTALLER_SHA256: ${{ needs.sign.outputs.uninstaller }}
         run: |
           $assets = foreach ($file in (Get-ChildItem -LiteralPath installers -File)) {
             $signature = Get-AuthenticodeSignature -LiteralPath $file.FullName
@@ -396,12 +431,43 @@ jobs:
             revision = $env:GITHUB_SHA
             run_id = $env:GITHUB_RUN_ID
             run_attempt = $env:GITHUB_RUN_ATTEMPT
+            nsis_uninstaller_sha256 = $env:UNINSTALLER_SHA256
             installers = $assets
           } | ConvertTo-Json -Depth 5 | Set-Content installers/installer-receipt.json -Encoding utf8
+          "sha256=$((Get-FileHash -LiteralPath installers/installer-receipt.json).Hash)" >> $env:GITHUB_OUTPUT
       - name: Upload the signed QA installers and receipt
+        id: upload
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: openprofiler-windows-qa-installers-${{ github.sha }}-${{ github.run_attempt }}
           path: installers/
           if-no-files-found: error
           retention-days: 14
+
+  test-installed:
+    name: Verify signed NSIS install and removal
+    needs: [bundle, sign-installers]
+    runs-on: windows-latest
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          artifact-ids: ${{ needs.sign-installers.outputs.artifact-id }}
+          path: installers
+          merge-multiple: true
+      - name: Validate receipt and exercise the installed uninstaller
+        shell: pwsh
+        env:
+          APP_VERSION: ${{ needs.bundle.outputs.version }}
+          RECEIPT: ${{ needs.sign-installers.outputs.receipt }}
+          OP_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          ./scripts/verify-windows-release.ps1 -Directory installers -ReceiptSha256 $env:RECEIPT -Revision $env:GITHUB_SHA -RunId $env:GITHUB_RUN_ID -Attempt $env:GITHUB_RUN_ATTEMPT -Version $env:APP_VERSION
+          ./scripts/test-installed-nsis.ps1 -Directory installers

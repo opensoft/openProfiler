@@ -53,6 +53,21 @@ first. Keep the original checkout while you port changes into the appropriate
 repository. The extracted commits have new IDs. The original commits remain
 available here.
 
+## Restore the QA usage publisher
+
+The trusted publishing workstation uses a separate [task installer and recovery guide](https://github.com/opensoft/openProfiler-code/blob/0ba319e651115d5f13a99cc8ba87c198d3a3e343/integrations/usage-publisher.md).
+The desktop installer leaves this machine-specific task alone. Keep the operator settings,
+approved collector and private inventory outside the checkout.
+
+To export the installer from this assembly's exact code revision, run this command from
+the root of a recursive checkout. It includes only the public tools and guide.
+
+```sh
+git -C code archive --format=zip --output=../usage-publisher.zip \
+  "$(git rev-parse HEAD:code):integrations" Install-UsageTask.ps1 \
+  usage_runner.py codex_usage.py codex_enrollment.py usage-publisher.md
+```
+
 ## The lockstep invariant
 
 For each merged leg change, update its submodule commit, the `commit` and
